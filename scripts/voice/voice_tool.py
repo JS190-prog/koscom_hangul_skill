@@ -241,7 +241,8 @@ def read_text(path):
     p = Path(path)
     ext = p.suffix.lower()
     if ext in (".txt", ".md", ".markdown"):
-        return p.read_text(encoding="utf-8")
+        # HTML 주석(<!-- GNVOICE-SUMMARY … --> 같은 작업 메모)은 문서 본문이 아니다
+        return re.sub(r"<!--.*?-->", "", p.read_text(encoding="utf-8"), flags=re.S)
     if ext == ".json":
         return flatten_report(json.loads(p.read_text(encoding="utf-8")))
     if ext == ".hwpx":
