@@ -67,7 +67,7 @@ public class TemplateBuilder extends HwpOps {
         int body = 9, bold = 10, small = 1, hang = 20, plain = 16;
         block("TOP", src[1], "{{TEXT}}", body, hang);                       // 1. 관련 근거 / 2. 위 근거에 의거, …
         block("BASIS", src[2], "  {{TEXT}}", body, addParaShape(hwp, plain, 0, -6600));
-        block("BELOW", src[8], "-  아    래  -", body, 21);
+        block("BELOW", src[8], "- 아       래 -", body, 21);
         block("H1", src[10], "{{TEXT}}", bold, hang);
         block("O", src[12], "  ㅇ {{TEXT}}", body, addParaShape(hwp, plain, 0, -6000));
         block("DASH", src[18], "    - {{TEXT}}", body, addParaShape(hwp, plain, 0, -7000));

@@ -28,6 +28,8 @@ SKILL = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import voice_tool as vt  # noqa: E402
 
+NEW_BELOW = "- 아" + " " * 7 + "래 -"    # 기안문 가운데 줄(사용자 지정 띄어쓰기)
+
 DOCS = [SKILL / "references" / "examples" / "voice" / f"보고서_{i}.hwpx" for i in (3, 4, 5)]
 AI = "\n".join(["이번 보고서에서는 본사 소방배관 교체의 필요성에 대해 살펴보겠습니다.",
                 "먼저 현재 배관은 인허가 후 37년이 경과하여 노후화가 심각한 상황입니다.",
@@ -264,9 +266,10 @@ def main():
         render(dt, td / "draft_notice.hwp")
         got = vt.read_text(td / "draft_notice.hwp")
         assert vt.clean_lines(got) == vt.clean_lines(vt.read_text(dt)), "통보문 다시 읽기 불일치"
-        assert "아    래" not in got and "※ BMT 결과는 별도 제출" in got and "2. 위 관련근거에 의거하여" in got, "통보문 모양"
+        assert not re.search(r"-\s*아\s+래\s*-", got) and "※ BMT 결과는 별도 제출" in got and "2. 위 관련근거에 의거하여" in got, "통보문 모양"
         # 시행된 문서를 다시 만들면 꼬리 표 시행 칸에 문서번호 · 시행일(첨부로 읽는 다음 기안이 쓴다). 주지 않으면 양식 그대로 「시행」
         assert '"시행  사이버보안2026-163  (2026. 9. 9.)"' in dump(td / "draft_notice.hwp").decode("utf-8", "replace"), "시행 칸"
+        assert '"%s"' % NEW_BELOW in d0, "「- 아 래 -」 줄은 - 안쪽 한 칸, 아와 래 사이 7칸"
         assert '"시행  "' in d0, "issue 없이 시행 칸이 바뀜"
         # 표를 여는 줄(ㅇ 검사자 → 표 → ※)은 「다음 문단과 함께」 — 쪽 끝에 그 줄만 남고 표가 다음 쪽으로 가지 않게(우선협상 결과보고 실측)
         dk = td / "draft_lead.json"
@@ -314,7 +317,7 @@ def main():
             rc, g = run("gate", "--voice", SKILL / "templates" / "voice" / form, SKILL / "references" / "examples" / ex)
             assert rc == 0 and g["label"] == label, (form, g)
         # 기안문 고정 줄('- 아 래 -', 첨부 목록, 양식 꼬리)은 문장으로 세지 않는다
-        assert vt.clean_lines("-  아    래  -\n첨부 1. 견적서 1부\n     2. 추진 방안 1부. 끝.\n첨부∨//.∨끝. (시스템 자동생성 영역)") == []
+        assert vt.clean_lines(NEW_BELOW + "\n첨부 1. 견적서 1부\n     2. 추진 방안 1부. 끝.\n첨부∨//.∨끝. (시스템 자동생성 영역)") == []
         print("11) 공용 양식 OK: 원본 양식에서 원형·목록 재생성 일치(보고서·투자계획서·기안문), 기본 문체로 예시 통과")
     print("SELFTEST PASS")
 
