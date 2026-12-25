@@ -228,7 +228,7 @@
 
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
-const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 let TOKEN = '', S = null, KIND = null, WORK = null, DIRTY = false, SHOWN = '', BUSY = false, SAMPLE = {}, PREFILLED = '', EXSIG = '', POLL = 0;
 const NEEDS_AGENT = {report: 1, invest: 1, gian: 1, 'form-new': 1};
 const SKIP = new Set(['type', 'style', 'schema', 'header_rows', 'widths', 'align', 'attachRef', 'copies', 'no', 'mode', 'file', 'files', 'kind',
