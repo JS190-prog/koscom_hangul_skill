@@ -126,6 +126,51 @@ def main():
         ok("다른 Host 거부", call(base, "/api/state", host="evil.example")[0] == 403)
         ok("폴더 밖 경로 거부", call(base, "/preview/../choice.json")[0] == 404 and call(base, "/exports/..%2F..%2Fx")[0] == 404
            and call(base, "/forms/..%2F..%2F/x")[0] == 404 and call(base, "/forms/x/..%2F..%2Fform.json")[0] == 404)
+        # 절대·UNC 경로는 파일 시스템에 닿기 전에 거부(resolve 만 해도 원격 SMB 에 접속한다)
+        seen, real_resolve = [], Path.resolve
+
+        def spy(self, *a, **k):
+            seen.append(str(self))
+            return self if str(self).startswith("\\\\") else real_resolve(self, *a, **k)
+
+        Path.resolve = spy
+        try:
+            unc = call(base, "/ui///attacker.invalid/share/x")[0]
+        finally:
+            Path.resolve = real_resolve
+        ok("UNC 경로는 접근 없이 거부", unc == 404 and not [s for s in seen if "attacker" in s], [unc, seen])
+        real_render = studio.render
+
+        def slow(proj):
+            raise subprocess.TimeoutExpired("node", 180)
+
+        studio.render = slow
+        try:
+            to = j(call(base, "/api/render", {}, token))
+        except OSError as e:
+            to = {"error": repr(e)}
+        finally:
+            studio.render = real_render
+        ok("시간 초과도 오류 응답으로 돌려줌", to.get("ok") is False, to)
+        if shutil.which("node"):  # 항목 이름에 따옴표가 있어도 속성이 끊기지 않는다(올린 양식의 {{항목}} 이름)
+            probe = TMP / "esc.js"
+            probe.write_text(
+                "const h=require('fs').readFileSync(process.argv[2],'utf8');"
+                "const esc=eval('('+h.match(/const esc = (.*);\\r?\\n/)[1]+')');"
+                "const ta=eval('('+h.match(/function ta\\(v, path, cls\\) \\{[^\\n]*\\}/)[0]+')');"
+                "const a=ta('',['values',\"팀장's\"]).match(/data-p='([^']*)'/)[1];"
+                "JSON.parse(a.replace(/&quot;/g,'\"').replace(/&#39;/g,\"'\"));", encoding="utf-8")
+            pr = subprocess.run(["node", str(probe), str(studio.UI / "index.html")], capture_output=True)
+            ok("따옴표가 든 항목 이름도 입력 칸에 온전히 실림", pr.returncode == 0, pr.stderr.decode("utf-8", "replace")[-300:])
+        # 문체 검사기의 오류 문장은 PYTHONUTF8 이 없는 PC 에서도 깨지지 않는다
+        only_table = TMP / "table_only.json"
+        only_table.write_text(json.dumps({"type": "summary", "title": "표만", "sections": []}, ensure_ascii=False), encoding="utf-8")
+        utf8 = {k: os.environ.pop(k) for k in ("PYTHONUTF8", "PYTHONIOENCODING") if k in os.environ}
+        try:
+            gt = studio.gate(proj, only_table)
+        finally:
+            os.environ.update(utf8)
+        ok("문체 검사 오류 문장이 한글 그대로", "검사할 문장 줄이 없습니다" in gt["blocking"][0], gt["blocking"])
         man = json.loads(call(base, "/ui/samples/samples.json")[1])
         miss = [p for k in ("report", "gian", "invest", "form") for s in man.get(k, [{"pages": ["(없음)"]}]) for p in s["pages"]
                 if call(base, "/ui/samples/" + p)[0] != 200]

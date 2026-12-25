@@ -17,6 +17,7 @@
 값이 없거나 빈 항목은 {{항목}} 그대로 남는다(최종본 검사가 잡는다). .hwp 양식을 올릴 때만 한글이 필요하다(hangul.py).
 """
 import argparse
+import html
 import io
 import json
 import os
@@ -49,7 +50,10 @@ def safe_name(s, n=60):
 
 def run_hangul(cmd, src, dst, *extra):
     """hangul.py 를 따로 띄운다(한글 COM 이 멈추거나 죽어도 호출한 프로세스는 안전하다)."""
-    r = subprocess.run([sys.executable, str(HERE / "hangul.py"), cmd, str(src), str(dst), *extra], capture_output=True, timeout=300)
+    try:
+        r = subprocess.run([sys.executable, str(HERE / "hangul.py"), cmd, str(src), str(dst), *extra], capture_output=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("한글이 5분 안에 끝나지 않았습니다(확인 창이 떠 있는지 보세요)")
     try:
         out = json.loads(r.stdout.decode("utf-8", "replace").strip().splitlines()[-1])
     except (IndexError, ValueError):
@@ -65,7 +69,7 @@ def fields(path):
     names = []
     with zipfile.ZipFile(path) as z:
         for n in sorted(x for x in z.namelist() if SEC.fullmatch(x)):
-            text = re.sub(r"<[^>]+>", "", z.read(n).decode("utf-8"))
+            text = html.unescape(re.sub(r"<[^>]+>", "", z.read(n).decode("utf-8")))  # fill_xml 이 보는 글자와 같게
             for m in PH.finditer(text):
                 if m.group(1) not in names:
                     names.append(m.group(1))
@@ -265,6 +269,12 @@ def make(spec, name, desc="", replace=False, lib=None):
     return {**info, "warns": r["warns"]}
 
 
+def _with_ext(path, ext):
+    """path 에 확장자를 붙인다. .hwp·.hwpx 만 바꾸고, 「출장_2026.11.20」처럼 이름에 든 점은 그대로 둔다."""
+    path = Path(path)
+    return path.with_suffix(ext) if path.suffix.lower() in (".hwp", ".hwpx") else path.with_name(path.name + ext)
+
+
 def produce(slug, values, out_base, lib=None):
     """등록한 양식을 values 로 채워 out_base(.hwp 또는 .hwpx)로 만든다. 빈 값은 {{항목}}으로 남긴다."""
     d = form_dir(slug, lib)
@@ -275,10 +285,10 @@ def produce(slug, values, out_base, lib=None):
         filled = _subst(json.loads((d / "spec.json").read_text(encoding="utf-8")), values)
         tmp = out_base.with_name(out_base.name + ".spec.json")
         tmp.write_text(json.dumps(filled, ensure_ascii=False, indent=1), encoding="utf-8")
-        out = out_base.with_suffix(".hwp")
+        out = _with_ext(out_base, ".hwp")
         r = render_report(tmp, out)
         return {**r, "file": str(out), "left": spec_fields(filled)}
-    out = out_base.with_suffix(".hwpx")
+    out = _with_ext(out_base, ".hwpx")
     return {"ok": True, "warns": [], "errors": [], "file": str(out), "left": fill(d / "form.hwpx", values, out)}
 
 
@@ -390,9 +400,12 @@ def render_report(json_path, out, cwd=None):
     vendor = Path.home() / ".agents" / "vendor" / "jdk-17.0.21+9-jre"  # 이 PC의 JRE(PATH 에 java 가 없을 때)
     if not env.get("JAVA_HOME") and (vendor / "bin" / "java.exe").exists():
         env["JAVA_HOME"] = str(vendor)
-    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(HERE / "render.ps1"),
-                        "-Json", str(json_path), "-Out", str(out)], capture_output=True, timeout=300, env=env,
-                       cwd=str(cwd or Path(json_path).parent))
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(HERE / "render.ps1"),
+                            "-Json", str(json_path), "-Out", str(out)], capture_output=True, timeout=300, env=env,
+                           cwd=str(cwd or Path(json_path).parent))
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "warns": [], "errors": ["렌더러가 5분 안에 끝나지 않았습니다"]}
     lines = [l.strip() for l in r.stdout.decode("utf-8", "replace").splitlines() if l.strip()]
     errs = [l for l in lines if l.startswith("ERROR")] + ([r.stderr.decode("utf-8", "replace")[-300:]] if r.returncode and not lines else [])
     return {"ok": r.returncode == 0 and bool(lines) and lines[-1].startswith("OK"), "warns": [l for l in lines if l.startswith("WARN")], "errors": errs}
@@ -434,6 +447,33 @@ def _selftest():
         assert [f["slug"] for f in list_forms(lib)] == ["시험 양식"] and len(list(lib.iterdir())) == 2
         r = produce("시험 양식", {"성명": "김", "기간": "  ", "칸": "x"}, Path(td) / "out" / "결과", lib=lib)
         assert r["file"].endswith("결과.hwpx") and r["left"] == ["기간", "비고"], r  # 빈 값은 자리표시로 남는다
+    with tempfile.TemporaryDirectory() as td:
+        src = Path(td) / "a.hwpx"  # 항목 이름의 & < > 는 XML 에 &amp; 로 적혀 있다
+        with zipfile.ZipFile(src, "w") as z:
+            z.writestr("Contents/section0.xml", sec.split("<hp:p ")[0] + "<hp:p><hp:run><hp:t>{{R&amp;D 예산}}</hp:t></hp:run></hp:p></hs:sec>")
+        assert fields(src) == ["R&D 예산"], fields(src)
+        assert fill(src, {"R&D 예산": "3억"}, Path(td) / "b.hwpx") == []
+        lib = Path(td) / "lib"
+        register(src, "점", lib=lib)
+        for base, want in (("출장_2026.11.20", "출장_2026.11.20.hwpx"), ("출장.hwp", "출장.hwpx")):  # 이름 속 점은 확장자가 아니다
+            got = Path(produce("점", {}, Path(td) / base, lib=lib)["file"]).name
+            assert got == want, got
+    real = subprocess.run
+
+    def slow(*a, **k):
+        raise subprocess.TimeoutExpired(a[0], k.get("timeout"))
+
+    subprocess.run = slow
+    try:
+        try:
+            run_hangul("pages", "a", "b")
+            raise AssertionError("시간 초과가 RuntimeError 로 오지 않음")
+        except RuntimeError:
+            pass
+        r = render_report(PRESETS, PRESETS.with_suffix(".hwp"))
+        assert not r["ok"] and r["errors"], r
+    finally:
+        subprocess.run = real
     spec = {"title": "{{제목}} 신청서", "approval": {"담당": "{{담당}}"}, "rows": [["{{칸}}", "^"]]}
     assert spec_fields(spec) == ["제목", "담당", "칸"]
     assert _subst(spec, {"제목": "출장", "칸": "", "담당": "홍(1)"}) == {"title": "출장 신청서", "approval": {"담당": "홍(1)"}, "rows": [["{{칸}}", "^"]]}
@@ -487,7 +527,7 @@ def main():
         else:
             values = json.loads(Path(a.args[1]).read_text(encoding="utf-8"))
             if a.args[0].lower().endswith(".hwpx"):
-                dst = Path(a.args[2]).with_suffix(".hwpx")
+                dst = _with_ext(a.args[2], ".hwpx")
                 out = {"ok": True, "file": str(dst), "left": fill(a.args[0], values, dst)}
             else:
                 out = produce(a.args[0], values, a.args[2])

@@ -54,7 +54,7 @@ if (-not (Test-Path $viewer)) { "SKIP 한컴 뷰어 없음: $viewer"; exit 2 }
 # 뷰어는 창 하나에 문서를 쌓으므로 동시에 여러 개를 열면 창 제목이 엇갈린다 → 한 번에 하나씩만 실행
 $mutex = New-Object System.Threading.Mutex($false, "Global\KoscomHwpPreview")
 if (-not $mutex.WaitOne(300000)) { "FAIL`t(다른 미리보기가 끝나지 않음)"; exit 1 }
-$path = (Resolve-Path $File).Path
+$path = (Resolve-Path -LiteralPath $File).Path  # 「[긴급] …hwp」의 대괄호를 와일드카드로 읽지 않는다
 $name = [IO.Path]::GetFileName($path)
 # 같은 파일을 보여 주는 뷰어 창이 남아 있으면 먼저 닫는다(남은 창을 찾으면 예전 내용을 캡처하게 됨)
 function KillWindow($w) {
