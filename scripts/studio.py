@@ -40,7 +40,7 @@ import time
 import webbrowser
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from urllib.parse import quote, unquote, urlparse
 import urllib.request
 
@@ -428,6 +428,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
     def _file(self, base, rel, download=False):
+        if PureWindowsPath(rel).anchor:  # 절대·UNC 경로는 resolve 하는 것만으로 원격 서버에 접속한다
+            return self._json(404, {"error": "not found"})
         base = base.resolve()
         p = (base / rel).resolve()
         if p == base or base not in p.parents or not p.is_file():  # ../ 로 밖으로 나가는 경로 포함
@@ -493,7 +495,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()  # 잠금은 쥔 채 끝낸다
                 return
-        except (ValueError, RuntimeError, OSError) as e:
+        except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as e:
             return self._json(400, {"ok": False, "error": str(e)})
         self._json(404, {"ok": False, "error": "not found"})
 
